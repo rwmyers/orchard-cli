@@ -137,6 +137,20 @@ When no names are given, an interactive pick list of the planted worktrees is sh
 
 When stdin is not a terminal — piped input, or a screen reader session — the prompts fall back to a plain numbered list: each line toggles one entry by number and `0` confirms.
 
+#### update
+
+Rebuilds one or more worktrees: each name that is planted is removed and planted again from an updated root tree, and each name that is not is simply added.
+
+```bash
+orchard [--config <config_path>] update [--base <branch_or_commit>] [--check] <worktree_name>...
+```
+
+This is `remove` followed by `add`, so both sets of rules still apply — `--base` and `--check` behave as they do there, and anything either step would refuse stops the run. The whole batch is removed before any of it is planted again, so a name that cannot be removed stops the command before anything has been rebuilt.
+
+Whatever the old worktree held is discarded: it is removed, not merged or rebased. Pass `--check` to refuse the run rather than throw away local changes or unpushed commits.
+
+Because a name that is not planted is just added, `orchard update my-feature` is the way to ask for a worktree starting from current work without first having to know whether one is already there.
+
 #### drivers
 
 Lists the version control drivers this binary was built with, and which parts of
@@ -237,6 +251,18 @@ orchard [--config <config_path>] list
   Shows a filterable pick list of planted worktrees and removes the confirmed selection.
   ```bash
   orchard remove
+  ```
+
+- **Start a worktree over from current work**:
+  Removes the `my-feature` worktree and its branch, then plants both again from the freshly updated root tree. Creates them if they were not there.
+  ```bash
+  orchard update my-feature
+  ```
+
+- **Rebuild a worktree without losing work**:
+  Refuses the whole run if `my-feature` holds uncommitted changes or unpushed commits, instead of discarding them.
+  ```bash
+  orchard update my-feature --check
   ```
 
 - **List planted worktrees**:

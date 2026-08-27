@@ -116,6 +116,35 @@ func newRootCmd() *cobra.Command {
 	removeCmd.Flags().BoolVar(&check, "check", false,
 		"refuse to remove a worktree holding local changes or unpushed commits")
 
+	var updateBase string
+	var updateCheck bool
+	updateCmd := &cobra.Command{
+		Use:   "update <worktree_name>...",
+		Short: "Recreate one or more worktrees from the root tree",
+		Long: `Remove each named worktree and plant it again from an updated root tree.
+
+A name that is not planted yet is simply added, so update is the way to ask for
+a worktree that starts from current work without caring whether one is already
+there. Everything the removal and the addition would normally refuse is still
+refused, and the whole batch is removed before any of it is planted again, so a
+name that cannot be removed stops the run before anything has been rebuilt.
+
+Whatever the old worktree held is gone: it is removed, not merged or rebased.
+Use --check to refuse the run rather than discard local changes or unpushed
+commits.`,
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			o, err := loadOrchard(cmd)
+			if err != nil {
+				return err
+			}
+			return runUpdate(o, args, updateBase, updateCheck)
+		},
+	}
+	updateCmd.Flags().StringVarP(&updateBase, "base", "b", "", "branch or commit the rebuilt worktrees start from (defaults to the root tree's HEAD)")
+	updateCmd.Flags().BoolVar(&updateCheck, "check", false,
+		"refuse to rebuild a worktree holding local changes or unpushed commits")
+
 	rootPathCmd := &cobra.Command{
 		Use:   "root",
 		Short: "Print the root tree path",
@@ -190,7 +219,7 @@ since orchard stops listing it. Setup offers to remove those worktrees;
 	setupCmd.Flags().BoolVarP(&setupOpts.Force, "force", "f", false, "overwrite an existing configuration file")
 	setupCmd.Flags().BoolVar(&setupOpts.Prune, "prune", false, "remove worktrees left behind in the previous plant directory")
 
-	rootCmd.AddCommand(setupCmd, addCmd, removeCmd, rootPathCmd, listCmd, driversCmd)
+	rootCmd.AddCommand(setupCmd, addCmd, removeCmd, updateCmd, rootPathCmd, listCmd, driversCmd)
 	return rootCmd
 }
 
@@ -251,11 +280,14 @@ func duplicateName(names []string) string {
 	return ""
 }
 
-func runAdd(o *orchard, worktreeNames []string, baseRef string) error {
+func printLoadedConfig(o *orchard) {
 	fmt.Printf("Loaded config: root_tree=%s, plant_dir=%s, vcs=%s\n", o.RootTree, o.PlantDir, o.driver.Name())
+}
 
-	// Validate every name before creating anything, so a bad name later in the
-	// list doesn't leave a half-planted batch behind.
+// checkAddable rejects a batch that could never be planted, on grounds that
+// hold before anything has happened. `orchard update` asks first so that it
+// refuses before removing, rather than after.
+func checkAddable(o *orchard, worktreeNames []string, baseRef string) error {
 	if dup := duplicateName(worktreeNames); dup != "" {
 		return fmt.Errorf("worktree %q is named more than once", dup)
 	}
@@ -264,11 +296,12 @@ func runAdd(o *orchard, worktreeNames []string, baseRef string) error {
 	if baseRef != "" && !o.caps.BaseRef {
 		return fmt.Errorf("the %s driver does not support --base", o.driver.Name())
 	}
+	return nil
+}
 
-	worktrees, err := o.driver.ListWorktrees(o.RootTree)
-	if err != nil {
-		return fmt.Errorf("listing worktrees: %w", err)
-	}
+// checkNamesFree rejects a name whose worktree — or, for a driver that ties
+// worktrees to branches, whose branch — is already taken.
+func checkNamesFree(o *orchard, worktrees []vcs.Worktree, worktreeNames []string) error {
 	brancher, _ := o.driver.(vcs.Brancher)
 	for _, name := range worktreeNames {
 		if worktreeExists(worktrees, o.PlantDir, name) {
@@ -285,8 +318,13 @@ func runAdd(o *orchard, worktreeNames []string, baseRef string) error {
 			return fmt.Errorf("branch %q already exists", name)
 		}
 	}
+	return nil
+}
 
-	// 1. Bring the root tree up to date, for a driver that can.
+// prepareRoot brings the root tree up to date, for a driver that can, and
+// resolves the base against it. It is the last step that can refuse the run, so
+// `orchard update` gets it out of the way before it removes anything.
+func prepareRoot(o *orchard, baseRef string) error {
 	if updater, ok := o.driver.(vcs.Updater); ok {
 		fmt.Println("Updating root repository...")
 		if err := updater.UpdateRoot(o.RootTree); err != nil {
@@ -305,8 +343,39 @@ func runAdd(o *orchard, worktreeNames []string, baseRef string) error {
 			return fmt.Errorf("base %q is not a branch or commit in the root tree", baseRef)
 		}
 	}
+	return nil
+}
 
-	// 2. Create a worktree for each name.
+func runAdd(o *orchard, worktreeNames []string, baseRef string) error {
+	printLoadedConfig(o)
+
+	// Validate every name before creating anything, so a bad name later in the
+	// list doesn't leave a half-planted batch behind.
+	if err := checkAddable(o, worktreeNames, baseRef); err != nil {
+		return err
+	}
+	worktrees, err := o.driver.ListWorktrees(o.RootTree)
+	if err != nil {
+		return fmt.Errorf("listing worktrees: %w", err)
+	}
+	if err := checkNamesFree(o, worktrees, worktreeNames); err != nil {
+		return err
+	}
+
+	if err := prepareRoot(o, baseRef); err != nil {
+		return err
+	}
+	if err := plantWorktrees(o, worktreeNames, baseRef); err != nil {
+		return err
+	}
+
+	fmt.Println("Success!")
+	return nil
+}
+
+// plantWorktrees creates a worktree for each name. The root tree must already
+// have been brought up to date by prepareRoot.
+func plantWorktrees(o *orchard, worktreeNames []string, baseRef string) error {
 	for _, name := range worktreeNames {
 		newWorktreePath := filepath.Join(o.PlantDir, name)
 		fmt.Printf("Creating new worktree at %s...\n", newWorktreePath)
@@ -320,8 +389,6 @@ func runAdd(o *orchard, worktreeNames []string, baseRef string) error {
 			return fmt.Errorf("failed to create worktree %q: %w", name, err)
 		}
 	}
-
-	fmt.Println("Success!")
 	return nil
 }
 
@@ -410,8 +477,66 @@ func checkRemovable(o *orchard, worktrees []vcs.Worktree, names []string) error 
 	return nil
 }
 
+// runUpdate rebuilds each named worktree: one that is planted is removed and
+// planted again, and one that is not is simply added.
+//
+// Everything that could refuse the run is asked first, including the root
+// update and the base, so that a worktree is never thrown away for an update
+// that then turns out to be impossible. Only then is the whole batch removed,
+// which leaves every name free for the planting that follows.
+func runUpdate(o *orchard, worktreeNames []string, baseRef string, check bool) error {
+	printLoadedConfig(o)
+
+	if err := checkAddable(o, worktreeNames, baseRef); err != nil {
+		return err
+	}
+
+	worktrees, err := o.driver.ListWorktrees(o.RootTree)
+	if err != nil {
+		return fmt.Errorf("listing worktrees: %w", err)
+	}
+	var planted, fresh []string
+	for _, name := range worktreeNames {
+		if worktreeExists(worktrees, o.PlantDir, name) {
+			planted = append(planted, name)
+		} else {
+			fresh = append(fresh, name)
+		}
+	}
+	// Only the names that are not planted have to be free: the rest are about
+	// to be removed, along with whatever branch they hold. A name left with a
+	// branch but no worktree is add's refusal, and is made here rather than
+	// after the removal.
+	if err := checkNamesFree(o, worktrees, fresh); err != nil {
+		return err
+	}
+
+	// Checked across the whole batch before anything goes, on the same footing
+	// as `remove --check`: an update discards whatever the old worktree held.
+	// Asked even when nothing is planted, so that a driver that cannot answer
+	// refuses the flag every time rather than only when there is work to check.
+	if check {
+		if err := checkRemovable(o, worktrees, planted); err != nil {
+			return err
+		}
+	}
+
+	if err := prepareRoot(o, baseRef); err != nil {
+		return err
+	}
+	if err := removeWorktrees(o.driver, o.RootTree, o.PlantDir, planted); err != nil {
+		return err
+	}
+	if err := plantWorktrees(o, worktreeNames, baseRef); err != nil {
+		return err
+	}
+
+	fmt.Println("Success!")
+	return nil
+}
+
 func runRemove(o *orchard, worktreeNames []string, check bool) error {
-	fmt.Printf("Loaded config: root_tree=%s, plant_dir=%s, vcs=%s\n", o.RootTree, o.PlantDir, o.driver.Name())
+	printLoadedConfig(o)
 
 	// Validate every name before removing anything, so a bad name later in
 	// the list doesn't leave the removal half-done.

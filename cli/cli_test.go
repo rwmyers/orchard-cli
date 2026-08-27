@@ -134,6 +134,9 @@ func TestArgValidation(t *testing.T) {
 		{name: "add with no args", args: []string{"add"}, wantErr: true},
 		{name: "add with unknown flag", args: []string{"add", "wt1", "--bogus"}, wantErr: true},
 		{name: "add base flag needs a value", args: []string{"add", "wt1", "--base"}, wantErr: true},
+		{name: "update with no args", args: []string{"update"}, wantErr: true},
+		{name: "update with unknown flag", args: []string{"update", "wt1", "--bogus"}, wantErr: true},
+		{name: "update base flag needs a value", args: []string{"update", "wt1", "--base"}, wantErr: true},
 		{name: "root with args", args: []string{"root", "extra"}, wantErr: true},
 		{name: "list with args", args: []string{"list", "extra"}, wantErr: true},
 		{name: "setup with too many args", args: []string{"setup", "one", "two"}, wantErr: true},
@@ -184,6 +187,19 @@ func TestArgValidation(t *testing.T) {
 		// multiple worktree names get past arg validation.
 		cmd := newRootCmd()
 		cmd.SetArgs([]string{"remove", "wt1", "wt2", "--config", "/nonexistent/orchard.conf"})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "reading config") {
+			t.Errorf("Execute() error = %v, want config loading error", err)
+		}
+	})
+
+	t.Run("update accepts multiple names and both flags", func(t *testing.T) {
+		// A nonexistent config makes RunE fail at config loading, proving the
+		// names and flags get past arg validation.
+		cmd := newRootCmd()
+		cmd.SetArgs([]string{"update", "wt1", "wt2", "--base", "main", "--check", "--config", "/nonexistent/orchard.conf"})
 		cmd.SetOut(io.Discard)
 		cmd.SetErr(io.Discard)
 		err := cmd.Execute()
