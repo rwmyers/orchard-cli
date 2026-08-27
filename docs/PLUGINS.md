@@ -88,9 +88,9 @@ understands.
 | *(none)* | `detect`, `list-worktrees`, `add-worktree`, `remove-worktree` | Always required. |
 | `branches` | `branch-exists`, `delete-branch` | Worktrees are tied to a branch of the same name: the name must be free to plant, present to remove, and is deleted afterwards. Omit it for a system like jj whose workspaces are not tied to a named ref, and orchard skips all three. |
 | `update` | `update-root` | The root tree is refreshed before a batch is planted. |
-| `base` | `base-exists` | `orchard add --base` is accepted. Omit it and the flag is **refused with an error** rather than ignored. |
+| `base` | `base-exists` | `orchard add --base` and `orchard update --base` are accepted. Omit it and the flag is **refused with an error** rather than ignored. |
 | `ignore` | `ignores` | `orchard setup` can suggest ignoring the config file it wrote. |
-| `inspect` | `inspect` | `orchard remove --check` works, and anything that reclaims worktrees on its own initiative can ask whether one still holds work. |
+| `inspect` | `inspect` | `orchard remove --check` and `orchard update --check` work, and anything that reclaims worktrees on its own initiative can ask whether one still holds work. |
 
 ## Verbs
 

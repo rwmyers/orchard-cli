@@ -92,8 +92,8 @@ orchard can drive must be able to do:
 | `Name()` | The `vcs` configuration key, `orchard drivers`, error messages. |
 | `Detect(dir)` | Finding the root tree, and deciding which driver owns it. Return `vcs.ErrNotRepository` when the directory is not yours. |
 | `ListWorktrees(root)` | `orchard list`, and checking a name is free before `add` and taken before `remove`. Return everything, root tree included; orchard picks out what it manages by path. |
-| `AddWorktree(req)` | `orchard add`. |
-| `RemoveWorktree(req)` | `orchard remove`. Leave nothing at `req.Path`, the directory included. |
+| `AddWorktree(req)` | `orchard add`, and the second half of `orchard update`. |
+| `RemoveWorktree(req)` | `orchard remove`, and the first half of `orchard update`. Leave nothing at `req.Path`, the directory included. |
 
 The [`vcs`](../vcs) package has helpers for the usual way of doing this —
 `vcs.Run` for commands that change something, announcing them as they go;
@@ -111,9 +111,9 @@ came from git and not every system shares it.
 | --- | --- | --- |
 | `vcs.Brancher` | `BranchExists`, `DeleteBranch` | Worktrees are tied to a branch of the same name. Orchard refuses to plant one whose branch name is taken, insists the branch is there before removing, and deletes it afterwards. Leave it out and all three steps are skipped, and the confirmation prompt stops promising to delete branches. |
 | `vcs.Updater` | `UpdateRoot` | Orchard refreshes the root tree once before planting a batch. Leave it out and `orchard add` goes straight to planting. |
-| `vcs.BaseResolver` | `BaseExists` | `orchard add --base` works, and the base is checked before anything is created. Leave it out and `--base` is **refused with an error** rather than quietly ignored. |
+| `vcs.BaseResolver` | `BaseExists` | `orchard add --base` and `orchard update --base` work, and the base is checked before anything is created. Leave it out and `--base` is **refused with an error** rather than quietly ignored. |
 | `vcs.Ignorer` | `Ignores` | `orchard setup` can suggest ignoring the configuration file it wrote inside a repository. Leave it out and the hint is skipped. |
-| `vcs.Inspector` | `Inspect` | `orchard remove --check` works. This is also how anything that reclaims worktrees on its own initiative — the harness reclaimer, deciding whether a worktree whose conversation has finished may be taken back — asks whether one still holds work. Leave it out and orchard will only remove worktrees when a person asks. |
+| `vcs.Inspector` | `Inspect` | `orchard remove --check` and `orchard update --check` work. This is also how anything that reclaims worktrees on its own initiative — the harness reclaimer, deciding whether a worktree whose conversation has finished may be taken back — asks whether one still holds work. Leave it out and orchard will only remove worktrees when a person asks. |
 
 `vcs.CapabilitiesOf` reports what a driver opted into. It is derived from the
 driver by type assertion rather than declared by it, so the two cannot drift

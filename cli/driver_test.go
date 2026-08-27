@@ -62,6 +62,20 @@ func (d *branchingDriver) AddWorktree(req vcs.AddRequest) error {
 	return d.plainDriver.AddWorktree(req)
 }
 
+// basingDriver can start a worktree from a given ref, the way a driver backing
+// `--base` must.
+type basingDriver struct {
+	branchingDriver
+}
+
+func newBasingDriver() *basingDriver {
+	return &basingDriver{branchingDriver: *newBranchingDriver()}
+}
+
+func (*basingDriver) Name() string { return "basing" }
+
+func (*basingDriver) BaseExists(_, base string) (bool, error) { return base == "main", nil }
+
 // testOrchard wires a driver up to a configuration pointing at paths that are
 // never touched, since none of these drivers goes near the filesystem.
 func testOrchard(driver vcs.Driver) *orchard {
@@ -139,6 +153,201 @@ func TestRunRemoveDeletesTheBranchWithABrancher(t *testing.T) {
 	}
 	if want := []string{"wt1"}; !reflect.DeepEqual(driver.deleted, want) {
 		t.Errorf("runRemove() deleted %v, want %v", driver.deleted, want)
+	}
+}
+
+func TestRunUpdateReplantsAnExistingWorktree(t *testing.T) {
+	driver := newBranchingDriver()
+	if err := runAdd(testOrchard(driver), []string{"wt1"}, ""); err != nil {
+		t.Fatalf("runAdd() error = %v", err)
+	}
+
+	if err := runUpdate(testOrchard(driver), []string{"wt1"}, "", false); err != nil {
+		t.Fatalf("runUpdate() error = %v", err)
+	}
+
+	wantRemoved := []vcs.RemoveRequest{{Root: "/repo", Name: "wt1", Path: filepath.Join("/plants", "wt1")}}
+	if !reflect.DeepEqual(driver.removed, wantRemoved) {
+		t.Errorf("runUpdate() removed %+v, want %+v", driver.removed, wantRemoved)
+	}
+	if want := []string{"wt1"}; !reflect.DeepEqual(driver.deleted, want) {
+		t.Errorf("runUpdate() deleted branches %v, want %v", driver.deleted, want)
+	}
+	// Planted once by the setup add and once by the update.
+	wantAdded := []vcs.AddRequest{
+		{Root: "/repo", Name: "wt1", Path: filepath.Join("/plants", "wt1")},
+		{Root: "/repo", Name: "wt1", Path: filepath.Join("/plants", "wt1")},
+	}
+	if !reflect.DeepEqual(driver.added, wantAdded) {
+		t.Errorf("runUpdate() asked for %+v, want %+v", driver.added, wantAdded)
+	}
+}
+
+func TestRunUpdateAddsAWorktreeThatIsNotPlanted(t *testing.T) {
+	// Nothing to remove is not an error: update on a fresh name is just add.
+	driver := newBranchingDriver()
+	if err := runUpdate(testOrchard(driver), []string{"wt1"}, "", false); err != nil {
+		t.Fatalf("runUpdate() error = %v", err)
+	}
+	if len(driver.removed) != 0 {
+		t.Errorf("runUpdate() removed %d worktree(s), want none", len(driver.removed))
+	}
+	want := []vcs.AddRequest{{Root: "/repo", Name: "wt1", Path: filepath.Join("/plants", "wt1")}}
+	if !reflect.DeepEqual(driver.added, want) {
+		t.Errorf("runUpdate() asked for %+v, want %+v", driver.added, want)
+	}
+}
+
+func TestRunUpdateReplantsOnlyWhatIsPlanted(t *testing.T) {
+	driver := newBranchingDriver()
+	if err := runAdd(testOrchard(driver), []string{"old"}, ""); err != nil {
+		t.Fatalf("runAdd() error = %v", err)
+	}
+
+	if err := runUpdate(testOrchard(driver), []string{"old", "new"}, "", false); err != nil {
+		t.Fatalf("runUpdate() error = %v", err)
+	}
+
+	// Only the planted name is removed, and both are planted afterwards.
+	if len(driver.removed) != 1 || driver.removed[0].Name != "old" {
+		t.Errorf("runUpdate() removed %+v, want only \"old\"", driver.removed)
+	}
+	var replanted []string
+	for _, req := range driver.added[1:] {
+		replanted = append(replanted, req.Name)
+	}
+	if want := []string{"old", "new"}; !reflect.DeepEqual(replanted, want) {
+		t.Errorf("runUpdate() planted %v, want %v", replanted, want)
+	}
+}
+
+func TestRunUpdatePassesTheBaseThrough(t *testing.T) {
+	driver := newBasingDriver()
+	if err := runAdd(testOrchard(driver), []string{"wt1"}, ""); err != nil {
+		t.Fatalf("runAdd() error = %v", err)
+	}
+	if err := runUpdate(testOrchard(driver), []string{"wt1"}, "main", false); err != nil {
+		t.Fatalf("runUpdate() error = %v", err)
+	}
+	if got := driver.added[len(driver.added)-1].Base; got != "main" {
+		t.Errorf("runUpdate() replanted from base %q, want %q", got, "main")
+	}
+}
+
+func TestRunUpdateRefusesABaseADriverCannotHonourBeforeRemoving(t *testing.T) {
+	// Refusing after the removal would have thrown the worktree away for an
+	// update that was never going to happen.
+	driver := &plainDriver{}
+	if err := runAdd(testOrchard(driver), []string{"wt1"}, ""); err != nil {
+		t.Fatalf("runAdd() error = %v", err)
+	}
+
+	err := runUpdate(testOrchard(driver), []string{"wt1"}, "main", false)
+	if err == nil || !strings.Contains(err.Error(), "--base") {
+		t.Fatalf("runUpdate() error = %v, want it to refuse --base", err)
+	}
+	if len(driver.removed) != 0 {
+		t.Errorf("runUpdate() removed a worktree before refusing the base")
+	}
+}
+
+func TestRunUpdateRefusesAnUnresolvableBaseBeforeRemoving(t *testing.T) {
+	// The driver takes --base but cannot resolve this one. Finding that out
+	// after the removal would have destroyed the worktree for an update that
+	// was never going to happen.
+	driver := newBasingDriver()
+	if err := runAdd(testOrchard(driver), []string{"wt1"}, ""); err != nil {
+		t.Fatalf("runAdd() error = %v", err)
+	}
+	planted := len(driver.added)
+
+	err := runUpdate(testOrchard(driver), []string{"wt1"}, "nosuchref", false)
+	if err == nil || !strings.Contains(err.Error(), "nosuchref") {
+		t.Fatalf("runUpdate() error = %v, want it to refuse the unresolvable base", err)
+	}
+	if len(driver.removed) != 0 {
+		t.Errorf("runUpdate() removed a worktree before refusing the base")
+	}
+	if len(driver.deleted) != 0 {
+		t.Errorf("runUpdate() deleted a branch before refusing the base")
+	}
+	if len(driver.added) != planted {
+		t.Errorf("runUpdate() planted %d worktree(s) after refusing the base", len(driver.added)-planted)
+	}
+}
+
+func TestRunUpdateRefusesADuplicateNameBeforeRemoving(t *testing.T) {
+	driver := newBranchingDriver()
+	if err := runAdd(testOrchard(driver), []string{"wt1"}, ""); err != nil {
+		t.Fatalf("runAdd() error = %v", err)
+	}
+
+	err := runUpdate(testOrchard(driver), []string{"wt1", "wt1"}, "", false)
+	if err == nil || !strings.Contains(err.Error(), "named more than once") {
+		t.Fatalf("runUpdate() error = %v, want it to refuse the duplicate", err)
+	}
+	if len(driver.removed) != 0 {
+		t.Errorf("runUpdate() removed a worktree before refusing the duplicate")
+	}
+}
+
+func TestRunUpdateStopsWhenAdditionWouldFail(t *testing.T) {
+	// A branch left behind without its worktree is add's problem, and update
+	// stops on it the same way rather than planting over it.
+	driver := newBranchingDriver()
+	driver.branches["wt1"] = true
+
+	err := runUpdate(testOrchard(driver), []string{"wt1"}, "", false)
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("runUpdate() error = %v, want it to refuse the taken branch", err)
+	}
+	if len(driver.added) != 0 {
+		t.Errorf("runUpdate() planted a worktree despite the taken branch")
+	}
+}
+
+func TestRunUpdateCheckRefusesWorktreesHoldingWork(t *testing.T) {
+	driver := newInspectingDriver()
+	if err := runAdd(testOrchard(driver), []string{"clean", "dirty"}, ""); err != nil {
+		t.Fatalf("runAdd() error = %v", err)
+	}
+	driver.state["dirty"] = vcs.WorktreeState{Dirty: true}
+
+	err := runUpdate(testOrchard(driver), []string{"clean", "dirty"}, "", true)
+	if err == nil || !strings.Contains(err.Error(), "dirty (local changes)") {
+		t.Fatalf("runUpdate() error = %v, want it to name the worktree holding work", err)
+	}
+	// The batch is refused whole, so the clean worktree is left alone too.
+	if len(driver.removed) != 0 {
+		t.Errorf("runUpdate() removed %d worktree(s), want none", len(driver.removed))
+	}
+}
+
+func TestRunUpdateCheckNeedsAnInspector(t *testing.T) {
+	driver := &plainDriver{}
+	if err := runAdd(testOrchard(driver), []string{"wt1"}, ""); err != nil {
+		t.Fatalf("runAdd() error = %v", err)
+	}
+
+	err := runUpdate(testOrchard(driver), []string{"wt1"}, "", true)
+	if err == nil || !strings.Contains(err.Error(), "--check") {
+		t.Fatalf("runUpdate() error = %v, want --check refused", err)
+	}
+	if len(driver.removed) != 0 {
+		t.Errorf("runUpdate() removed a worktree it could not check")
+	}
+}
+
+func TestRunUpdateCheckIsRefusedWithNothingPlanted(t *testing.T) {
+	// Otherwise --check would appear to work on a driver that cannot honour it,
+	// purely because there happened to be nothing to check yet.
+	driver := &plainDriver{}
+	err := runUpdate(testOrchard(driver), []string{"wt1"}, "", true)
+	if err == nil || !strings.Contains(err.Error(), "--check") {
+		t.Fatalf("runUpdate() error = %v, want --check refused", err)
+	}
+	if len(driver.added) != 0 {
+		t.Errorf("runUpdate() planted a worktree it could not check")
 	}
 }
 
