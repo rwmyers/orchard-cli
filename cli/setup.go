@@ -259,7 +259,8 @@ func defaultConfigPaths(rootTree, workDir, configured string) []string {
 
 // existingSetup finds a configuration already in place for the root tree and
 // reads what it says. The lookup covers everywhere setup can write and
-// everywhere orchard reads, so a second run recognises the first. A file that
+// everywhere orchard reads — including the directories above the working one,
+// which orchard searches — so a second run recognises the first. A file that
 // cannot be parsed still counts as found, since replacing it is exactly what
 // setup is for; the configuration is nil in that case.
 func existingSetup(rootTree, workDir, explicit string) (string, *Config) {
@@ -269,7 +270,7 @@ func existingSetup(rootTree, workDir, explicit string) (string, *Config) {
 	} else {
 		candidates = append(candidates, filepath.Join(rootTree, configFileName))
 		if workDir != "" {
-			candidates = append(candidates, filepath.Join(workDir, configFileName))
+			candidates = append(candidates, findConfig(workDir))
 		}
 		candidates = dedupePaths(append(candidates, globalConfigPath()))
 	}
@@ -391,7 +392,7 @@ func setupHints(plan setupPlan, ignored bool) []string {
 		hints = append(hints, "orchard finds this configuration from any directory.")
 	case filepath.Base(plan.ConfigPath) == configFileName:
 		hints = append(hints,
-			fmt.Sprintf("orchard finds this configuration when run from %s.", filepath.Dir(plan.ConfigPath)),
+			fmt.Sprintf("orchard finds this configuration when run from %s or any directory below it.", filepath.Dir(plan.ConfigPath)),
 			fmt.Sprintf("From anywhere else, pass --config %s.", plan.ConfigPath))
 	default:
 		hints = append(hints, fmt.Sprintf("The file is not named %s, so pass --config %s to use it.", configFileName, plan.ConfigPath))
@@ -498,7 +499,7 @@ func runSetup(opts setupOptions, p setupPrompter) error {
 	if configPath == "" && interactive {
 		configPath, err = p.SelectPath(
 			fmt.Sprintf("Where should %s be written?", configFileName),
-			fmt.Sprintf("orchard reads %s from the working directory, then falls back to the global path.", configFileName),
+			fmt.Sprintf("orchard reads %s from the working directory or any directory above it, then falls back to the global path.", configFileName),
 			defaultConfigPaths(rootTree, workDir, existingPath))
 		if err != nil {
 			return fmt.Errorf("reading the configuration path: %w", err)

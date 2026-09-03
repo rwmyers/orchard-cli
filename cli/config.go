@@ -20,9 +20,39 @@ type Config struct {
 	VCS string
 }
 
-// configFileName is the file orchard looks for in the working directory, and
-// the name `orchard setup` writes.
+// configFileName is the file orchard looks for in the working directory and
+// its ancestors, and the name `orchard setup` writes.
 const configFileName = "orchard.conf"
+
+// findConfig looks for configFileName in dir and then in each directory above
+// it, and returns the first one it finds. The search runs to the filesystem
+// root: orchard has no project of its own to stop at, and its configuration is
+// as likely to sit beside the plant directory as inside the root tree, so
+// there is no boundary that would not rule out a working layout. It returns ""
+// when there is none anywhere above dir.
+func findConfig(dir string) string {
+	for {
+		candidate := filepath.Join(dir, configFileName)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+// resolveAgainst turns a path from the configuration file into an absolute
+// one, taking a relative path against dir — the directory the file itself is
+// in — rather than against the directory orchard was run from.
+func resolveAgainst(dir, path string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(dir, path)
+}
 
 // globalConfigPath is the fallback configuration location, used when the
 // working directory has no orchard.conf. It returns "" when the home directory
@@ -79,9 +109,15 @@ func parseConfig(filename string) (*Config, error) {
 		return nil, fmt.Errorf("plant_dir is not set in config")
 	}
 
-	// Clean paths
-	cfg.RootTree = filepath.Clean(cfg.RootTree)
-	cfg.PlantDir = filepath.Clean(cfg.PlantDir)
+	// Clean paths, resolving them against the directory holding the file so
+	// that every subcommand works from the same absolute paths wherever it was
+	// run from.
+	configDir, err := filepath.Abs(filepath.Dir(filename))
+	if err != nil {
+		return nil, fmt.Errorf("resolving %s: %w", filename, err)
+	}
+	cfg.RootTree = resolveAgainst(configDir, cfg.RootTree)
+	cfg.PlantDir = resolveAgainst(configDir, cfg.PlantDir)
 
 	return cfg, nil
 }
@@ -106,16 +142,21 @@ func readConfig(filename string) (*Config, error) {
 func resolveConfig(configPath string) (*Config, error) {
 	actualConfigPath := configPath
 	if actualConfigPath == "" {
-		if _, err := os.Stat(configFileName); err == nil {
-			actualConfigPath = configFileName
-		} else if global := globalConfigPath(); global != "" {
+		workDir, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("determining the current directory: %w", err)
+		}
+		global := globalConfigPath()
+		if found := findConfig(workDir); found != "" {
+			actualConfigPath = found
+		} else if global != "" {
 			if _, err := os.Stat(global); err == nil {
 				actualConfigPath = global
 			}
 		}
-	}
-	if actualConfigPath == "" {
-		actualConfigPath = configFileName // Fallback to trigger file missing error in readConfig
+		if actualConfigPath == "" {
+			return nil, notFoundError(workDir, global)
+		}
 	}
 
 	cfg, err := readConfig(actualConfigPath)
@@ -123,6 +164,16 @@ func resolveConfig(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("path %s: %w", actualConfigPath, err)
 	}
 	return cfg, nil
+}
+
+// notFoundError says where orchard looked, since a configuration it cannot
+// find is nearly always one sitting somewhere the search did not reach.
+func notFoundError(workDir, global string) error {
+	msg := fmt.Sprintf("no %s found in %s or any directory above it", configFileName, workDir)
+	if global != "" {
+		msg += fmt.Sprintf(", and none at %s", global)
+	}
+	return fmt.Errorf("%s; run `orchard setup` or pass --config", msg)
 }
 
 // orchard is a resolved configuration together with the driver managing its

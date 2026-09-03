@@ -50,7 +50,7 @@ make install
 Orchard resolves its configuration in the following order of precedence:
 
 1. **Explicit Flag**: Specifying `--config <path>` (or `-c <path>`) on the CLI.
-2. **Local Configuration**: An `orchard.conf` file present in the directory where the command is executed.
+2. **Local Configuration**: An `orchard.conf` file in the directory where the command is executed, or in any directory above it. The search walks upward to the filesystem root and uses the first file it finds, so a configuration beside the root tree and the plant directory is found from inside either of them.
 3. **Global Configuration**: A fallback configuration file located at `~/.config/orchard/orchard.conf`.
 
 ### Configuration Format
@@ -67,6 +67,9 @@ plant_dir = /absolute/path/to/plant/directory
 # The version control driver that manages the root tree
 vcs = git
 ```
+
+A relative `root_tree` or `plant_dir` is taken against the directory holding the configuration file, not the
+directory the command was run from, so a file found above the working directory names the same paths either way.
 
 `vcs` is optional. Without it, orchard asks each driver the binary was built
 with to recognise the root tree and takes the first that does, in alphabetical
