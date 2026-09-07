@@ -125,7 +125,7 @@ worktree gets a new branch named after it. Without `--base` (or `-b`) the branch
 
 #### remove
 
-Removes one or more worktrees and, for a driver that ties worktrees to branches, their associated branches. All names are validated before anything is removed.
+Removes one or more worktrees and, for a driver that ties worktrees to branches, their associated branches. All names are validated before anything is removed. `rm` is an alias for `remove`.
 
 ```bash
 orchard [--config <config_path>] remove [--check] [<worktree_name>...]

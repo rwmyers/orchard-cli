@@ -99,9 +99,12 @@ func newRootCmd() *cobra.Command {
 
 	var check bool
 	removeCmd := &cobra.Command{
-		Use:   "remove [<worktree_name>...]",
-		Short: "Remove worktrees (pick list when no names are given)",
-		Args:  cobra.ArbitraryArgs,
+		Use: "remove [<worktree_name>...]",
+		// An alias rather than a second command, so `orchard --help` still
+		// lists remove once; cobra prints it under the command's own help.
+		Aliases: []string{"rm"},
+		Short:   "Remove worktrees (pick list when no names are given)",
+		Args:    cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := loadOrchard(cmd)
 			if err != nil {

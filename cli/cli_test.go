@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"reflect"
@@ -221,6 +222,19 @@ func TestArgValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("rm is an alias for remove", func(t *testing.T) {
+		// The alias must reach the same command with the same flags, so the
+		// nonexistent config is what fails rather than arg validation.
+		cmd := newRootCmd()
+		cmd.SetArgs([]string{"rm", "wt1", "wt2", "--check", "--config", "/nonexistent/orchard.conf"})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "reading config") {
+			t.Errorf("Execute() error = %v, want config loading error", err)
+		}
+	})
+
 	t.Run("remove accepts no args", func(t *testing.T) {
 		// No args passes validation (interactive mode) and reaches RunE,
 		// where the nonexistent config fails.
@@ -233,6 +247,35 @@ func TestArgValidation(t *testing.T) {
 			t.Errorf("Execute() error = %v, want config loading error", err)
 		}
 	})
+}
+
+func TestRemoveAlias(t *testing.T) {
+	root := newRootCmd()
+
+	cmd, _, err := root.Find([]string{"rm"})
+	if err != nil {
+		t.Fatalf("Find([\"rm\"]) error = %v", err)
+	}
+	if cmd.Name() != "remove" {
+		t.Errorf("Find([\"rm\"]) resolved to %q, want %q", cmd.Name(), "remove")
+	}
+
+	// The alias must not show up as its own entry in `orchard --help`.
+	for _, c := range root.Commands() {
+		if c.Name() == "rm" {
+			t.Errorf("rm is registered as its own command, want an alias of remove")
+		}
+	}
+
+	// The remove command's own help has to tell the reader that rm works.
+	var help bytes.Buffer
+	cmd.SetOut(&help)
+	if err := cmd.Help(); err != nil {
+		t.Fatalf("Help() error = %v", err)
+	}
+	if !strings.Contains(help.String(), "rm") {
+		t.Errorf("remove help = %q, want it to mention the rm alias", help.String())
+	}
 }
 
 // accessiblePrompter returns a prompter wired to canned input and running in
