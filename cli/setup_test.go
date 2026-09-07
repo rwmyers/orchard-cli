@@ -270,25 +270,30 @@ func TestDefaultConfigPaths(t *testing.T) {
 		want       []string
 	}{
 		{
-			name:    "the working directory is offered after the root tree",
+			name:    "the parent of the root tree is offered after it",
 			workDir: "/elsewhere",
-			want:    []string{"/code/repo/orchard.conf", "/elsewhere/orchard.conf", global},
+			want:    []string{"/code/repo/orchard.conf", "/code/orchard.conf", "/elsewhere/orchard.conf", global},
 		},
 		{
 			name:    "a working directory inside the root tree is offered too",
 			workDir: "/code/repo/cmd",
-			want:    []string{"/code/repo/orchard.conf", "/code/repo/cmd/orchard.conf", global},
+			want:    []string{"/code/repo/orchard.conf", "/code/orchard.conf", "/code/repo/cmd/orchard.conf", global},
 		},
 		{
 			name:    "a working directory that is the root tree is offered once",
 			workDir: "/code/repo",
-			want:    []string{"/code/repo/orchard.conf", global},
+			want:    []string{"/code/repo/orchard.conf", "/code/orchard.conf", global},
+		},
+		{
+			name:    "a working directory that is the parent of the root tree is offered once",
+			workDir: "/code",
+			want:    []string{"/code/repo/orchard.conf", "/code/orchard.conf", global},
 		},
 		{
 			name:       "an existing file leads",
 			workDir:    "/code/repo",
 			configured: global,
-			want:       []string{global, "/code/repo/orchard.conf"},
+			want:       []string{global, "/code/repo/orchard.conf", "/code/orchard.conf"},
 		},
 	}
 
@@ -335,6 +340,15 @@ func TestExistingSetup(t *testing.T) {
 		}
 		if cfg == nil || cfg.PlantDir != "/code" {
 			t.Errorf("existingSetup() config = %v, want plant_dir /code", cfg)
+		}
+	})
+
+	t.Run("the parent of the root tree is searched after it", func(t *testing.T) {
+		write(t, filepath.Join(filepath.Dir(repo), configFileName), valid)
+		write(t, filepath.Join(workDir, configFileName), "root_tree = /other\nplant_dir = /other\n")
+		path, _ := existingSetup(repo, workDir, "")
+		if path != filepath.Join(filepath.Dir(repo), configFileName) {
+			t.Errorf("existingSetup() path = %q, want the one beside the root tree", path)
 		}
 	})
 

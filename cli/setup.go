@@ -246,10 +246,15 @@ func defaultPlantDirs(rootTree, workDir, configured string) []string {
 }
 
 // defaultConfigPaths suggests the locations orchard finds on its own: the root
-// tree, the directory the command was run from, and the global fallback. A
-// file that is already in place leads the list.
+// tree, the directory above it — where the plant directory usually sits — the
+// directory the command was run from, and the global fallback. A file that is
+// already in place leads the list.
 func defaultConfigPaths(rootTree, workDir, configured string) []string {
-	paths := []string{configured, filepath.Join(rootTree, configFileName)}
+	paths := []string{
+		configured,
+		filepath.Join(rootTree, configFileName),
+		filepath.Join(filepath.Dir(rootTree), configFileName),
+	}
 	if workDir != "" {
 		paths = append(paths, filepath.Join(workDir, configFileName))
 	}
@@ -268,7 +273,9 @@ func existingSetup(rootTree, workDir, explicit string) (string, *Config) {
 	if explicit != "" {
 		candidates = []string{explicit}
 	} else {
-		candidates = append(candidates, filepath.Join(rootTree, configFileName))
+		candidates = append(candidates,
+			filepath.Join(rootTree, configFileName),
+			filepath.Join(filepath.Dir(rootTree), configFileName))
 		if workDir != "" {
 			candidates = append(candidates, findConfig(workDir))
 		}
