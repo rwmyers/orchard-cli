@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
@@ -527,7 +528,7 @@ func runUpdate(o *orchard, worktreeNames []string, baseRef string, check bool) e
 	if err := prepareRoot(o, baseRef); err != nil {
 		return err
 	}
-	if err := removeWorktrees(o.driver, o.RootTree, o.PlantDir, planted); err != nil {
+	if err := removeWorktrees(o.driver, o.RootTree, o.PlantDir, o.PreRemove, planted); err != nil {
 		return err
 	}
 	if err := plantWorktrees(o, worktreeNames, baseRef); err != nil {
@@ -572,12 +573,24 @@ func runRemove(o *orchard, worktreeNames []string, check bool) error {
 		}
 	}
 
-	if err := removeWorktrees(o.driver, o.RootTree, o.PlantDir, worktreeNames); err != nil {
+	if err := removeWorktrees(o.driver, o.RootTree, o.PlantDir, o.PreRemove, worktreeNames); err != nil {
 		return err
 	}
 
 	fmt.Println("Success!")
 	return nil
+}
+
+// runPreRemove executes the configured pre_remove shell command inside the
+// worktree directory. A non-zero exit status returns an error so the caller
+// leaves the worktree in place.
+func runPreRemove(worktreePath, command string) error {
+	fmt.Printf("Running pre_remove in %s...\n", worktreePath)
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = worktreePath
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
 }
 
 // removeWorktrees removes each named worktree from plantDir and, for a driver
@@ -586,11 +599,17 @@ func runRemove(o *orchard, worktreeNames []string, check bool) error {
 // insisted on it, but `orchard setup` clears up worktrees it did not
 // necessarily create, and a missing branch is no reason to leave one of those
 // behind.
-func removeWorktrees(driver vcs.Driver, rootTree, plantDir string, names []string) error {
+func removeWorktrees(driver vcs.Driver, rootTree, plantDir, preRemove string, names []string) error {
 	brancher, _ := driver.(vcs.Brancher)
 	for _, name := range names {
-		// 1. Remove the worktree
 		worktreePath := filepath.Join(plantDir, name)
+		if preRemove != "" {
+			if err := runPreRemove(worktreePath, preRemove); err != nil {
+				return fmt.Errorf("pre_remove failed for worktree %q: %w", name, err)
+			}
+		}
+
+		// 1. Remove the worktree
 		fmt.Printf("Removing worktree at %s...\n", worktreePath)
 		if err := driver.RemoveWorktree(vcs.RemoveRequest{
 			Root: rootTree,

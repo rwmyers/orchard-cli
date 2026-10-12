@@ -18,6 +18,9 @@ type Config struct {
 	// Setting it skips that, which matters for a directory more than one
 	// driver would claim.
 	VCS string
+	// PreRemove is an optional shell command run inside a worktree before it
+	// is removed. A non-zero exit status stops the removal.
+	PreRemove string
 }
 
 // configFileName is the file orchard looks for in the working directory and
@@ -95,6 +98,8 @@ func parseConfig(filename string) (*Config, error) {
 			cfg.PlantDir = val
 		case "vcs":
 			cfg.VCS = val
+		case "pre_remove":
+			cfg.PreRemove = val
 		default:
 			return nil, fmt.Errorf("unknown configuration key: %s", key)
 		}

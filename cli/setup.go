@@ -34,6 +34,9 @@ type setupPlan struct {
 	// detect it again, and so that a root tree more than one driver would
 	// claim keeps the answer setup arrived at.
 	VCS string
+	// PreRemove is preserved from an existing configuration when
+	// reconfiguring, so re-running setup does not drop a hand-edited command.
+	PreRemove string
 }
 
 // setupPrompter collects the interactive input for `orchard setup`. It is an
@@ -323,11 +326,19 @@ func existingSummary(cfg *Config) string {
 	if cfg == nil {
 		return "It cannot be read as an orchard configuration."
 	}
-	return "It currently says:\n\nroot_tree = " + cfg.RootTree + "\nplant_dir = " + cfg.PlantDir
+	summary := "It currently says:\n\nroot_tree = " + cfg.RootTree + "\nplant_dir = " + cfg.PlantDir
+	if cfg.PreRemove != "" {
+		summary += "\npre_remove = " + cfg.PreRemove
+	}
+	return summary
 }
 
 // renderConfig produces the configuration file contents.
 func renderConfig(plan setupPlan) string {
+	preRemove := "# pre_remove ="
+	if plan.PreRemove != "" {
+		preRemove = "pre_remove = " + plan.PreRemove
+	}
 	return fmt.Sprintf(`# Written by orchard setup.
 
 # The repository worktrees are created from.
@@ -338,7 +349,11 @@ plant_dir = %s
 
 # The version control driver that manages the root tree.
 vcs = %s
-`, plan.RootTree, plan.PlantDir, plan.VCS)
+
+# Optional shell command run in a worktree before it is removed. A non-zero
+# exit status prevents the worktree from being removed.
+%s
+`, plan.RootTree, plan.PlantDir, plan.VCS, preRemove)
 }
 
 // checkPlan rejects layouts orchard cannot manage, before anything is created.
@@ -359,6 +374,9 @@ func setupSummary(plan setupPlan, plantDirExists, configExists bool, pruning []p
 		"root_tree = " + plan.RootTree,
 		"plant_dir = " + plan.PlantDir,
 		"vcs = " + plan.VCS,
+	}
+	if plan.PreRemove != "" {
+		lines = append(lines, "pre_remove = "+plan.PreRemove)
 	}
 	if !plantDirExists {
 		lines = append(lines, "", plan.PlantDir+" will be created.")
@@ -476,8 +494,10 @@ func runSetup(opts setupOptions, p setupPrompter) error {
 	}
 
 	configuredPlantDir := ""
+	configuredPreRemove := ""
 	if existing != nil {
 		configuredPlantDir = existing.PlantDir
+		configuredPreRemove = existing.PreRemove
 	}
 
 	plantDir := opts.PlantDir
@@ -513,7 +533,7 @@ func runSetup(opts setupOptions, p setupPrompter) error {
 		configPath = filepath.Join(rootTree, configFileName)
 	}
 
-	plan := setupPlan{RootTree: rootTree, VCS: driver.Name()}
+	plan := setupPlan{RootTree: rootTree, VCS: driver.Name(), PreRemove: configuredPreRemove}
 	if plan.PlantDir, err = absPath(plantDir); err != nil {
 		return err
 	}
@@ -582,7 +602,7 @@ func runSetup(opts setupOptions, p setupPrompter) error {
 	// that goes wrong leaves the old configuration in place and the worktrees
 	// still reachable through `orchard remove`.
 	if len(stranded) > 0 {
-		if err := removeWorktrees(driver, rootTree, existing.PlantDir, worktreeNames(stranded)); err != nil {
+		if err := removeWorktrees(driver, rootTree, existing.PlantDir, existing.PreRemove, worktreeNames(stranded)); err != nil {
 			return err
 		}
 	}

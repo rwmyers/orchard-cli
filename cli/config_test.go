@@ -213,3 +213,30 @@ func TestRunRemoveFromBelowTheConfigDirectory(t *testing.T) {
 		t.Errorf("runRemove() asked for %+v, want %+v", driver.removed, want)
 	}
 }
+
+func TestParseConfigPreRemove(t *testing.T) {
+	t.Run("optional when omitted", func(t *testing.T) {
+		dir := t.TempDir()
+		path := writeConfig(t, dir, "root_tree = /repo\nplant_dir = /plants\n")
+		cfg, err := parseConfig(path)
+		if err != nil {
+			t.Fatalf("parseConfig() error = %v", err)
+		}
+		if cfg.PreRemove != "" {
+			t.Errorf("PreRemove = %q, want empty", cfg.PreRemove)
+		}
+	})
+
+	t.Run("reads the configured shell command", func(t *testing.T) {
+		dir := t.TempDir()
+		want := "./scripts/pre-remove.sh --flag=1"
+		path := writeConfig(t, dir, "root_tree = /repo\nplant_dir = /plants\npre_remove = "+want+"\n")
+		cfg, err := parseConfig(path)
+		if err != nil {
+			t.Fatalf("parseConfig() error = %v", err)
+		}
+		if cfg.PreRemove != want {
+			t.Errorf("PreRemove = %q, want %q", cfg.PreRemove, want)
+		}
+	})
+}

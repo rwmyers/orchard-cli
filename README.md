@@ -66,6 +66,9 @@ plant_dir = /absolute/path/to/plant/directory
 
 # The version control driver that manages the root tree
 vcs = git
+
+# Optional shell command run in a worktree before it is removed
+# pre_remove =
 ```
 
 A relative `root_tree` or `plant_dir` is taken against the directory holding the configuration file, not the
@@ -78,7 +81,22 @@ repository colocated with git is claimed by both, and alphabetical order makes
 that git unless `vcs = jj` says otherwise. [`orchard setup`](#setup) records whichever
 driver it detected, so a configuration it wrote never has to detect again.
 
-To have one written for you, run [`orchard setup`](#setup) in the repository.
+`pre_remove` is optional. When set, orchard executes the command with `sh -c`
+inside the worktree directory right before removing it; a non-zero exit status
+prevents the worktree from being removed. For example, to run a cleanup script
+before each worktree is removed:
+
+```sh
+#!/bin/sh
+# /path/to/cleanup.sh
+rm -rf out
+```
+
+```ini
+pre_remove = /path/to/cleanup.sh
+```
+
+To have a configuration written for you, run [`orchard setup`](#setup) in the repository.
 
 ## Usage
 

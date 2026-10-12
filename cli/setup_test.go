@@ -450,8 +450,20 @@ func TestRenderConfigRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readConfig() error = %v", err)
 	}
-	if cfg.RootTree != rootTree || cfg.PlantDir != plantDir {
-		t.Errorf("readConfig() = %+v, want root_tree=%s plant_dir=%s", cfg, rootTree, plantDir)
+	if cfg.RootTree != rootTree || cfg.PlantDir != plantDir || cfg.PreRemove != "" {
+		t.Errorf("readConfig() = %+v, want root_tree=%s plant_dir=%s pre_remove=\"\"", cfg, rootTree, plantDir)
+	}
+
+	plan.PreRemove = "./scripts/pre-remove.sh"
+	if err := os.WriteFile(path, []byte(renderConfig(plan)), 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	cfg, err = readConfig(path)
+	if err != nil {
+		t.Fatalf("readConfig() error = %v", err)
+	}
+	if cfg.PreRemove != plan.PreRemove {
+		t.Errorf("readConfig() PreRemove = %q, want %q", cfg.PreRemove, plan.PreRemove)
 	}
 }
 

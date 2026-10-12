@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -456,4 +457,112 @@ func TestRemoveCheckAllowsCleanWorktrees(t *testing.T) {
 	if len(driver.removed) != 1 {
 		t.Errorf("runRemove() removed %d worktree(s), want 1", len(driver.removed))
 	}
+}
+
+func TestRunRemovePreRemove(t *testing.T) {
+	t.Run("runs in the worktree directory and allows removal on zero exit", func(t *testing.T) {
+		plantDir := t.TempDir()
+		wtPath := filepath.Join(plantDir, "wt1")
+		if err := os.MkdirAll(wtPath, 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+
+		driver := newBranchingDriver()
+		o := &orchard{
+			Config: &Config{
+				RootTree:  "/repo",
+				PlantDir:  plantDir,
+				VCS:       driver.Name(),
+				PreRemove: "touch ran-here",
+			},
+			driver: driver,
+			caps:   vcs.CapabilitiesOf(driver),
+		}
+		if err := runAdd(o, []string{"wt1"}, ""); err != nil {
+			t.Fatalf("runAdd() error = %v", err)
+		}
+
+		if err := runRemove(o, []string{"wt1"}, false); err != nil {
+			t.Fatalf("runRemove() error = %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(wtPath, "ran-here")); err != nil {
+			t.Errorf("expected pre_remove to run inside %s: %v", wtPath, err)
+		}
+		if len(driver.removed) != 1 {
+			t.Errorf("runRemove() removed %d worktree(s), want 1", len(driver.removed))
+		}
+		if len(driver.deleted) != 1 {
+			t.Errorf("runRemove() deleted %d branch(es), want 1", len(driver.deleted))
+		}
+	})
+
+	t.Run("a non-zero exit prevents the worktree and branch from being removed", func(t *testing.T) {
+		plantDir := t.TempDir()
+		wtPath := filepath.Join(plantDir, "wt1")
+		if err := os.MkdirAll(wtPath, 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+
+		driver := newBranchingDriver()
+		o := &orchard{
+			Config: &Config{
+				RootTree:  "/repo",
+				PlantDir:  plantDir,
+				VCS:       driver.Name(),
+				PreRemove: "exit 1",
+			},
+			driver: driver,
+			caps:   vcs.CapabilitiesOf(driver),
+		}
+		if err := runAdd(o, []string{"wt1"}, ""); err != nil {
+			t.Fatalf("runAdd() error = %v", err)
+		}
+
+		err := runRemove(o, []string{"wt1"}, false)
+		if err == nil || !strings.Contains(err.Error(), "pre_remove failed for worktree \"wt1\"") {
+			t.Fatalf("runRemove() error = %v, want pre_remove failure for wt1", err)
+		}
+		if len(driver.removed) != 0 {
+			t.Errorf("runRemove() removed %d worktree(s), want none", len(driver.removed))
+		}
+		if len(driver.deleted) != 0 {
+			t.Errorf("runRemove() deleted %d branch(es), want none", len(driver.deleted))
+		}
+	})
+
+	t.Run("runs per worktree rather than as a batch precondition", func(t *testing.T) {
+		plantDir := t.TempDir()
+		for _, name := range []string{"wt1", "wt2"} {
+			if err := os.MkdirAll(filepath.Join(plantDir, name), 0o755); err != nil {
+				t.Fatalf("MkdirAll: %v", err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(plantDir, "wt2", "block"), []byte("x"), 0o644); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+
+		driver := newBranchingDriver()
+		o := &orchard{
+			Config: &Config{
+				RootTree:  "/repo",
+				PlantDir:  plantDir,
+				VCS:       driver.Name(),
+				PreRemove: "test ! -f block",
+			},
+			driver: driver,
+			caps:   vcs.CapabilitiesOf(driver),
+		}
+		if err := runAdd(o, []string{"wt1", "wt2"}, ""); err != nil {
+			t.Fatalf("runAdd() error = %v", err)
+		}
+
+		err := runRemove(o, []string{"wt1", "wt2"}, false)
+		if err == nil || !strings.Contains(err.Error(), "pre_remove failed for worktree \"wt2\"") {
+			t.Fatalf("runRemove() error = %v, want pre_remove failure for wt2", err)
+		}
+		// wt1 passed its pre_remove check and was removed; wt2 was stopped.
+		if len(driver.removed) != 1 || driver.removed[0].Name != "wt1" {
+			t.Errorf("runRemove() removed %+v, want only wt1", driver.removed)
+		}
+	})
 }
