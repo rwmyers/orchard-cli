@@ -11,7 +11,9 @@ package git
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -121,11 +123,46 @@ func (Driver) DeleteBranch(root, name string) error {
 
 // UpdateRoot brings the root tree up to date, submodules included, so that
 // worktrees created from it start from current work.
+//
+// A root tree with nothing to pull from — a detached HEAD, or a branch with no
+// upstream, which includes every branch of a repository with no remotes — is
+// left as it is rather than failing every `orchard add`, since `git pull`
+// treats that as an error. Any other failure of the pull is still one.
 func (Driver) UpdateRoot(root string) error {
-	if err := vcs.Run(root, "git", "pull"); err != nil {
+	reason, err := nothingToPull(root)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		fmt.Printf("%s; skipping git pull.\n", reason)
+	} else if err := vcs.Run(root, "git", "pull"); err != nil {
 		return err
 	}
 	return vcs.Run(root, "git", "submodule", "update", "--init", "--recursive")
+}
+
+// nothingToPull says why `git pull` in root would have nothing to pull, or
+// returns "" when there is an upstream to pull from. It asks the configuration
+// rather than resolving @{upstream}, so that an upstream configured but not yet
+// fetched is still pulled.
+func nothingToPull(root string) (string, error) {
+	branch, err := vcs.Output(root, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return "HEAD in " + root + " is detached", nil
+		}
+		return "", fmt.Errorf("reading the current branch of %s: %w", root, err)
+	}
+	name := strings.TrimSpace(string(branch))
+	hasUpstream, err := vcs.Succeeds(root, "git", "config", "--get", "branch."+name+".merge")
+	if err != nil {
+		return "", err
+	}
+	if !hasUpstream {
+		return "Branch " + name + " in " + root + " has no upstream", nil
+	}
+	return "", nil
 }
 
 // BaseExists reports whether base resolves to a commit. Asking for a commit
